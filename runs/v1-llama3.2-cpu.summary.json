@@ -1,0 +1,13 @@
+{
+  "version": "v1",
+  "model": "llama3.2-cpu",
+  "cases": 1,
+  "eligible_correct": 1,
+  "cash_correct": 1,
+  "parse_errors": 0,
+  "tool_errors": 0,
+  "tool_calls": 3,
+  "input_tokens": 762,
+  "output_tokens": 95,
+  "seconds": 23.3
+}
