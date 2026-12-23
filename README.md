@@ -52,10 +52,31 @@ Use `--provider ollama` for the local model and `--json` for machine-readable ou
 `rulecheck/fixtures.py` has nine contests with the answer a careful human reached for one entrant (a US adult, entering alone, not a student). `rulecheck/eval.py` runs an agent version over all of them and scores it:
 
 ```bash
-./run_all.sh          # v1 (overview + rules) and v2 (+ registration checklist), local model
+./run_all.sh                     # all four versions, local model
+.venv/bin/python -m rulecheck.eval --version v4 --model llama3.2-cpu
 ```
 
-Results go to `runs/*.jsonl` and `runs/*.summary.json`.
+Results go to `runs/<version>-llama3.2-cpu.jsonl` and `.summary.json`.
+
+| Version | What changed | Eligibility right | Cash prize right | Tool calls | Tokens in / out |
+|---|---|---|---|---|---|
+| v1 | reads overview + rules, model answers yes/no | 6/9 | 7/9 | 27 | 6,610 / 865 |
+| v2 | + Register checklist tool, prompt says "a disagreement means conflict" | 7/9 | 7/9 | 35 | 8,338 / 999 |
+| v3 | model judges each page separately, code combines the votes | 6/9 | 6/9 | 44 | 9,017 / 1,608 |
+| v4 | model only copies the who-may-enter sentence from each page; code checks the quote is really on that page and applies the entrant rules | 8/9 | 6/9 | 35 | 8,477 / 1,542 |
+
+Model: `llama3.2:3b` on CPU through Ollama, temperature 0. 0 tool errors and 0 parse errors in every run. Wall time ranged from 147 s (v4) to 1,262 s (v1) for all nine cases, but that isn't a fair speed comparison: v1-v3 ran while other heavy jobs shared the Mac, v4 ran in an exclusive slot.
+
+What the traces showed:
+
+- **v1** never saw the Register checklist, so it said "yes" on both Students-only contests.
+- **v2** called the checklist tool and got back "Students only", then answered "yes" anyway, quoting the rules page's "Anyone over 13".
+- **v3** made it worse: the 3B model read "Students only" and "ages 13-18" as "yes" for an adult, and gave verdicts for pages that were never captured.
+- **v4** takes the judging away from the model. Both Students-only contests now come out `conflict`.
+
+The one v4 miss (AWS partner hackathon) is visible in its trace: the model put the "AWS Partner employees" sentence under the rules page, which wasn't captured, so code marked it unverified, and the overview "quote" it gave was a line with no eligibility wording, which counted as "yes". Next fixes: look for a quote on every captured page, and treat a quote with no who-may-enter wording as `unknown`.
+
+**Caveat:** v4's entrant rules (`_DISQUALIFIERS`, `_AGE_RANGE` in `rulecheck/agent.py`) were written after reading the v3 traces of these same nine cases, so 8/9 is not a held-out score.
 
 ## Tests
 
