@@ -1,0 +1,1 @@
+Pick an AI agent, trace it with Sentry Agent Tracing, and write about what the traces showed. $3,000 in prizes across three winners.
