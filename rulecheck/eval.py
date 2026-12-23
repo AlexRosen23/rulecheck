@@ -2,6 +2,7 @@
 
     python -m rulecheck.eval --version v1 --model llama3.2-cpu
     python -m rulecheck.eval --version v2 --model llama3.2-cpu
+    python -m rulecheck.eval --version v3 --model llama3.2-cpu
 
 Writes runs/<version>-<model>.jsonl (one line per case) and prints a summary.
 """
@@ -26,7 +27,7 @@ def norm(v) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", choices=["v1", "v2"], required=True)
+    ap.add_argument("--version", choices=["v1", "v2", "v3", "v4"], required=True)
     ap.add_argument("--model", default="llama3.2-cpu")
     ap.add_argument("--base-url", default="http://localhost:11434/v1")
     ap.add_argument("--cases", nargs="*", default=list(CASES))

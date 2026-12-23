@@ -23,3 +23,21 @@ def test_markdown_handles_unparseable_reply():
     r = {"contest": "X", "model": "m", "raw": "sorry", "unread_pages": [], "answer": None,
          "quote_verified": {}, "stats": {}}
     assert "did not return a readable checklist" in to_markdown(r)
+
+
+def test_combine_sources_flags_conflict():
+    from rulecheck.agent import combine_sources
+    assert combine_sources({"overview": "yes", "rules": "yes", "registration": "no"}) == "conflict"
+    assert combine_sources({"overview": "yes", "rules": "unknown", "registration": "yes"}) == "yes"
+    assert combine_sources({"overview": "no", "rules": "no", "registration": "unknown"}) == "no"
+    assert combine_sources({}) == "unknown"
+
+
+def test_judge_quote_rules():
+    from rulecheck.agent import judge_quote
+    page = "Eligibility requirements: Ages 13+ only; Students only; All countries."
+    assert judge_quote("Ages 13+ only; Students only", page) == "no"
+    assert judge_quote("Anyone between the ages of 13-18 is eligible", "Anyone between the ages of 13-18 is eligible to join.") == "no"
+    assert judge_quote("Participants must be at least 18 years old.", "Participants must be at least 18 years old.") == "yes"
+    assert judge_quote("made-up sentence", page) == "unknown"   # not in the page -> ignored
+    assert judge_quote("anything", None) == "unknown"           # section not captured

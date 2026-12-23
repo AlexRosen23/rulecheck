@@ -18,3 +18,5 @@ node_modules/
 __pycache__/
 *.pyc
 .DS_Store
+runs-v3.log
+runs-v4.log
