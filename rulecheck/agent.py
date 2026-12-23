@@ -99,6 +99,63 @@ SYSTEM_V2 = (
     'Reply with ONLY a JSON object: {"eligible": "yes"|"no"|"conflict", '
     '"top_prize_cash": "yes"|"no"|"unknown", "evidence": "<one short quote>"}.'
 )
+SYSTEM_V3 = (
+    "You check hackathon eligibility. Read the overview, the rules AND the registration checklist with the tools. "
+    "Judge each source on its own: does THAT source alone allow this entrant? Do not merge them. "
+    'Reply with ONLY a JSON object: {"overview": "yes"|"no"|"unknown", "rules": "yes"|"no"|"unknown", '
+    '"registration": "yes"|"no"|"unknown", "registration_quote": "<who the checklist says may enter>", '
+    '"top_prize_cash": "yes"|"no"|"unknown"}.'
+)
+
+
+SYSTEM_V4 = (
+    "You extract hackathon eligibility text. Read the overview, the rules AND the registration checklist with the "
+    "tools. For each source, copy the exact sentence that says who may enter, word for word from the tool result. "
+    "If a source says nothing about who may enter, or was not captured, use an empty string. Do not judge. "
+    'Reply with ONLY a JSON object: {"overview_quote": "...", "rules_quote": "...", "registration_quote": "...", '
+    '"top_prize_cash": "yes"|"no"|"unknown"}.'
+)
+
+# v4: rules the code applies to each quote, for the entrant in fixtures.ENTRANT (US adult, 30, not a student,
+# not a partner employee). Written after reading the v3 traces of these 9 cases, so v4's score is not held-out.
+_DISQUALIFIERS = [
+    (re.compile(r"\bstudents?\s+only\b|\bhigh school\b|\bgrades?\s*\d+\s*[-\u2013]\s*\d+", re.I), "students only"),
+    (re.compile(r"\bpartner employees?\b|\bemployees? of\b.*\bpartners?\b", re.I), "partner employees only"),
+]
+_AGE_RANGE = re.compile(r"(?:ages?|aged|between the ages of)\s*(\d{1,2})\s*(?:-|\u2013|to|and)\s*(\d{1,2})", re.I)
+ENTRANT_AGE = 30
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"\s+", " ", t or "").strip().lower()
+
+
+def judge_quote(quote: str, source_text: str | None) -> str:
+    """yes / no / unknown for one source, decided by code. A quote not found in the page is ignored."""
+    q = _norm(quote)
+    if not q or source_text is None or q not in _norm(source_text):
+        return "unknown"
+    for rx, _why in _DISQUALIFIERS:
+        if rx.search(q):
+            return "no"
+    for lo, hi in _AGE_RANGE.findall(q):
+        if not (int(lo) <= ENTRANT_AGE <= int(hi)):
+            return "no"
+    return "yes"
+
+
+def combine_sources(ans: dict) -> str:
+    """v3: code, not the model, decides yes / no / conflict from the per-source verdicts."""
+    votes = {str(ans.get(k, "")).strip().lower() for k in ("overview", "rules", "registration")}
+    votes.discard("unknown")
+    votes.discard("")
+    if votes == {"yes"}:
+        return "yes"
+    if votes == {"no"}:
+        return "no"
+    if votes == {"yes", "no"}:
+        return "conflict"
+    return "unknown"
 
 
 # ---------------------------------------------------------------- run record
@@ -118,6 +175,7 @@ class Run:
     raw_final: str = ""
     parse_error: bool = False
     stopped_at_max_steps: bool = False
+    tool_results: dict = field(default_factory=dict)  # section -> text the tool returned (None if not captured)
 
 
 def parse_answer(text: str) -> dict | None:
@@ -131,8 +189,8 @@ def parse_answer(text: str) -> dict | None:
 
 
 def run_case(client: OpenAI, case_id: str, version: str, model: str) -> Run:
-    tools = TOOLS_V2 if version == "v2" else TOOLS_V1
-    system = SYSTEM_V2 if version == "v2" else SYSTEM_V1
+    tools = TOOLS_V1 if version == "v1" else TOOLS_V2
+    system = {"v1": SYSTEM_V1, "v2": SYSTEM_V2, "v3": SYSTEM_V3, "v4": SYSTEM_V4}[version]
     rec = Run(case_id=case_id, version=version, model=model)
     user = (
         f"Hackathon id: {case_id}. Entrant: {ENTRANT}. "
@@ -186,6 +244,15 @@ def run_case(client: OpenAI, case_id: str, version: str, model: str) -> Run:
 
         rec.answer = parse_answer(rec.raw_final)
         rec.parse_error = rec.answer is None
+        if version == "v4" and rec.answer is not None:
+            for src in ("overview", "rules", "registration"):
+                rec.answer[src] = judge_quote(str(rec.answer.get(f"{src}_quote", "")), rec.tool_results.get(src))
+            rec.answer["eligible"] = combine_sources(rec.answer)
+            agent_span.set_attribute("rulecheck.eligible_by_code", rec.answer["eligible"])
+            agent_span.set_attribute("rulecheck.per_source", json.dumps({k: rec.answer[k] for k in ("overview", "rules", "registration")}))
+        if version == "v3" and rec.answer is not None:
+            rec.answer["eligible"] = combine_sources(rec.answer)
+            agent_span.set_attribute("rulecheck.eligible_by_code", rec.answer["eligible"])
         rec.seconds = round(time.perf_counter() - t0, 2)
         agent_span.set_attributes(
             {
@@ -220,6 +287,8 @@ def call_tool(tools: dict, name: str, raw_args: str, rec: Run) -> str:
                 raise KeyError(f"no tool named {name!r}; available: {', '.join(tools)}")
             args = json.loads(raw_args or "{}")
             result = _section(str(args.get("hackathon_id", "")), tools[name][1])
+            captured = CASES.get(str(args.get("hackathon_id", "")), {}).get(tools[name][1])
+            rec.tool_results[tools[name][1]] = captured
             span.set_attribute("gen_ai.tool.call.result", result)
             rec.tool_calls.append({"name": name, "args": args, "ok": True})
             return result
