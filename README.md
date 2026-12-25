@@ -84,6 +84,8 @@ The one v4 miss (AWS partner hackathon) is visible in its trace: the model put t
 .venv/bin/python -m pytest -q tests
 ```
 
+`scripts/test` runs the same tests in a throwaway environment built from the pinned `requirements.txt` (needs `uv`).
+
 ## Honesty notes
 
 - Built with AI assistance (Claude Code). The fixtures are short excerpts of public contest pages, quoted for testing.
