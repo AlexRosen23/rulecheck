@@ -1,0 +1,6 @@
+#!/bin/sh
+# Unit tests in a throwaway environment built from the pinned requirements.txt (no model or network needed at run time).
+# Usage: scripts/test   (verify-pr runs this as the repo's gate)
+set -eu
+cd "$(dirname "$0")/.."
+exec uv run --no-project --python 3.12 --with-requirements requirements.txt python -m pytest -q -p no:cacheprovider tests
