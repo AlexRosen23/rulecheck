@@ -45,7 +45,7 @@ Save each page as a text file (copy the landing page, the rules' eligibility sec
   --profile profile.example.json --provider nebius
 ```
 
-Use `--provider ollama` for the local model and `--json` for machine-readable output. `pages/` holds the nine contests captured on 2026-12-23. Pages that were not captured are simply absent.
+Use `--provider ollama` for the local model and `--json` for machine-readable output. The exit code is 1 when the model returned no readable checklist. `pages/` holds the nine contests captured on 2026-12-23. Pages that were not captured are simply absent.
 
 ## Evaluate the agent
 

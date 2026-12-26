@@ -74,18 +74,37 @@ def read_tool_schema(page_names: list[str]) -> list[dict]:
     }]
 
 
+_TYPOGRAPHY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
+
+
 def norm_ws(s: str) -> str:
-    return re.sub(r"\s+", " ", s or "").strip().lower()
+    """Lower case, single spaces, straight quotes and dashes: models often retype a page's curly ones."""
+    return re.sub(r"\s+", " ", (s or "").translate(_TYPOGRAPHY)).strip().lower()
+
+
+def evidence_of(answer: dict | None) -> dict[str, str]:
+    """The model's quotes by checklist key. Models sometimes send a list or a bare string: that is no evidence."""
+    ev = (answer or {}).get("evidence")
+    return {k: str(q) for k, q in ev.items() if q} if isinstance(ev, dict) else {}
 
 
 def verify_quotes(evidence: dict, pages: dict[str, str]) -> dict[str, bool]:
-    corpus = norm_ws(" ".join(pages.values()))
-    return {k: bool(q) and norm_ws(str(q)).strip('"\'') in corpus for k, q in (evidence or {}).items()}
+    """True when the quote stands, as whole words, on one page. A quote with no words in it is never verified."""
+    texts = [norm_ws(t) for t in pages.values()]
+
+    def found(q) -> bool:
+        quote = norm_ws(str(q or "")).strip("\"' ")
+        if not re.search(r"\w", quote):
+            return False
+        return any(re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", t) for t in texts)
+
+    return {k: found(q) for k, q in (evidence or {}).items()}
 
 
 def run_check(client: OpenAI, model: str, name: str, pages: dict[str, str], profile: str,
               max_steps: int = 8) -> dict:
     page_names = list(pages)
+    max_steps = max(max_steps, len(page_names) + 2)  # many models read one page per step, then need one to answer
     user = (f"Contest: {name}. Entrant: {profile}. Pages available: {', '.join(page_names)}. "
             "Read them all, then answer.")
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
@@ -144,7 +163,7 @@ def run_check(client: OpenAI, model: str, name: str, pages: dict[str, str], prof
             except json.JSONDecodeError:
                 answer = None
         unread = [p for p in page_names if p not in stats["pages_read"]]
-        verified = verify_quotes((answer or {}).get("evidence", {}), pages) if answer else {}
+        verified = verify_quotes(evidence_of(answer), pages)
         stats["seconds"] = round(time.perf_counter() - t0, 2)
         agent_span.set_attributes({
             "gen_ai.usage.input_tokens": stats["input_tokens"],
@@ -161,7 +180,11 @@ def run_check(client: OpenAI, model: str, name: str, pages: dict[str, str], prof
 
 def to_markdown(r: dict) -> str:
     a = r["answer"] or {}
-    ev = a.get("evidence", {}) or {}
+    ev = evidence_of(a)
+
+    def cell(v) -> str:
+        return re.sub(r"\s+", " ", str(v)).replace("|", "/")
+
     lines = [f"# Rulecheck: {r['contest']}", "", f"Model: `{r['model']}`", ""]
     if r["answer"] is None:
         lines += ["**The model did not return a readable checklist.** Raw reply:", "", "```", r["raw"][:2000], "```"]
@@ -172,8 +195,9 @@ def to_markdown(r: dict) -> str:
     for k in FIELDS:
         q = ev.get(k, "")
         tag = "" if not q else (" (verified)" if r["quote_verified"].get(k) else " **(UNVERIFIED: not in the pages)**")
-        lines.append(f"| {k} | {a.get(k, '-')} | {str(q).replace('|', '/')}{tag} |")
+        lines.append(f"| {k} | {cell(a.get(k, '-'))} | {cell(q)}{tag} |")
     qs = a.get("questions_for_organizer") or []
+    qs = [qs] if isinstance(qs, str) else qs
     if qs:
         lines += ["", "## Ask the organizer before you tick any box", *[f"- {q}" for q in qs]]
     s = r["stats"]
@@ -210,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     r = run_check(client, a.model or prov["default_model"], a.name, pages, profile)
     print(json.dumps(r, indent=2) if a.json else to_markdown(r))
     sentry_sdk.flush(timeout=10)
-    return 0
+    return 0 if r["answer"] is not None else 1
 
 
 if __name__ == "__main__":
